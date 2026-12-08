@@ -50,6 +50,29 @@
         <div class="text-xs uppercase tracking-wide text-slate-400">Gasto total del mes</div>
         <div id="kpi_total_mes" class="mt-1 text-2xl md:text-3xl font-extrabold leading-tight break-words">—</div>
         <div class="mt-2 text-xs text-slate-400">Anterior: <span id="kpi_mes_anterior" class="font-semibold text-slate-200">—</span></div>
+        <div id="kpi_mes_fx" class="mt-1 text-xs text-slate-400 hidden"></div>
+      </div>
+    </section>
+
+    <!-- Gasto por moneda -->
+    <section class="mt-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+      <div class="flex flex-col gap-1 md:flex-row md:items-center md:justify-between">
+        <h2 class="text-base md:text-lg font-semibold">Gasto por moneda (mes)</h2>
+        <span id="tasasActuales" class="text-xs text-slate-400">Tasas: —</span>
+      </div>
+      <div class="mt-2 overflow-x-auto">
+        <table class="min-w-full text-sm">
+          <thead class="text-slate-400">
+            <tr>
+              <th class="text-left py-2 pr-4">Moneda</th>
+              <th class="text-right py-2 px-4">Tx</th>
+              <th class="text-right py-2 px-4">Monto</th>
+              <th class="text-right py-2 pl-4">En RD$</th>
+            </tr>
+          </thead>
+          <tbody id="tblMonedas"></tbody>
+          <tfoot id="tblMonedasTotal" class="font-semibold"></tfoot>
+        </table>
       </div>
     </section>
 
@@ -108,7 +131,7 @@
     <section class="mt-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
       <div class="flex items-center justify-between">
         <h2 class="text-base md:text-lg font-semibold">Transacciones del mes</h2>
-        <span class="text-xs text-slate-400">Mostrando fecha, banco, comercio, gasto</span>
+        <span class="text-xs text-slate-400">Monto en su moneda y equivalente en RD$</span>
       </div>
       <div class="mt-2 overflow-x-auto">
         <table class="min-w-full text-sm">
@@ -117,7 +140,8 @@
               <th class="text-left py-2 pr-4">Fecha</th>
               <th class="text-left py-2 px-4">Banco</th>
               <th class="text-left py-2 px-4">Comercio</th>
-              <th class="text-right py-2 pl-4">Gasto</th>
+              <th class="text-right py-2 px-4">Monto</th>
+              <th class="text-right py-2 pl-4">En RD$</th>
             </tr>
           </thead>
           <tbody id="tblTxMes"></tbody>
@@ -139,6 +163,14 @@
     // Helpers
     const el = (id) => document.getElementById(id);
     const fmtRD  = (n) => n==null ? "—" : new Intl.NumberFormat("es-DO",{style:"currency",currency:"DOP"}).format(n);
+    // Monto en cualquier moneda (USD -> US$, EUR -> €, DOP -> RD$)
+    const fmtMoney = (n, cur) => {
+      if (n==null) return "—";
+      const c = (cur || "DOP").toUpperCase();
+      try { return new Intl.NumberFormat("es-DO",{style:"currency",currency:c}).format(n); }
+      catch { return c + " " + fmtNum(n); }
+    };
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
     const fmtNum = (n) => n==null ? "—" : new Intl.NumberFormat("es-DO").format(n);
     const fmtPct = (x) => x==null ? "—" : (x*100).toFixed(1) + "%";
     const cleanHtmlNbsp = (s) => (s || "").replace(/&nbsp;|\u00A0/gi, " ").trim();
@@ -184,6 +216,7 @@
         renderDiario(data);
         renderBanco(data);
         renderTopComercios(data);
+        renderMonedas(data);
         renderTxMes(data);
 
         setText("lastUpdated",
@@ -227,6 +260,52 @@
         ?? 0
       );
       setText("kpi_mes_anterior", fmtRD(totalMesAnterior));
+
+      // Nota: cuánto del total del mes viene de moneda extranjera
+      const fx = (d?.mes_por_moneda || []).filter(x => (x.moneda || "DOP") !== "DOP" && Number(x.total_original) > 0);
+      const nota = el("kpi_mes_fx");
+      if (nota) {
+        if (fx.length) {
+          nota.textContent = "Incluye " + fx.map(x => fmtMoney(Number(x.total_original), x.moneda) + " (" + fmtRD(Number(x.total_dop)) + ")").join(" + ");
+          nota.classList.remove("hidden");
+        } else {
+          nota.textContent = ""; nota.classList.add("hidden");
+        }
+      }
+    }
+
+    // Gasto por moneda + tasas actuales
+    function renderMonedas(d){
+      const arr = (d?.mes_por_moneda || []).map(x => ({
+        moneda: (x.moneda || "DOP").toUpperCase(),
+        tx_count: Number(x.tx_count || 0),
+        total_original: Number(x.total_original || 0),
+        total_dop: Number(x.total_dop || 0)
+      }));
+
+      el("tblMonedas").innerHTML = arr.map(x => `
+        <tr class="border-b border-slate-800">
+          <td class="py-2 pr-4">${esc(x.moneda)}</td>
+          <td class="py-2 px-4 text-right">${fmtNum(x.tx_count)}</td>
+          <td class="py-2 px-4 text-right">${fmtMoney(x.total_original, x.moneda)}</td>
+          <td class="py-2 pl-4 text-right">${fmtRD(x.total_dop)}</td>
+        </tr>
+      `).join("");
+
+      const total = arr.reduce((a,x) => a + x.total_dop, 0);
+      const txs   = arr.reduce((a,x) => a + x.tx_count, 0);
+      el("tblMonedasTotal").innerHTML = arr.length ? `
+        <tr>
+          <td class="py-2 pr-4">Total</td>
+          <td class="py-2 px-4 text-right">${fmtNum(txs)}</td>
+          <td class="py-2 px-4"></td>
+          <td class="py-2 pl-4 text-right">${fmtRD(total)}</td>
+        </tr>` : "";
+
+      const tasas = (d?.tasas || []).filter(t => t.moneda && t.rate_dop);
+      setText("tasasActuales", tasas.length
+        ? "Tasas: " + tasas.map(t => `1 ${t.moneda} = ${fmtRD(Number(t.rate_dop))}`).join(" · ") + ` (al ${tasas[0].rate_date})`
+        : "Tasas: sin datos");
     }
 
     // Serie diaria
@@ -315,7 +394,9 @@
         fecha: x.fecha,
         banco: x.banco ?? "—",
         comercio: cleanHtmlNbsp(x.comercio ?? "—"),
-        gasto: Number(x.gasto ?? x.amount ?? 0)
+        gasto: Number(x.gasto ?? x.amount ?? 0),                 // siempre en DOP
+        moneda: (x.moneda || "DOP").toUpperCase(),
+        monto: Number(x.monto_original ?? x.gasto ?? x.amount ?? 0) // en su moneda
       }));
 
       const msg = el("txMesMsg");
@@ -331,9 +412,10 @@
 
       el("tblTxMes").innerHTML = rows.map(r => `
         <tr class="border-b border-slate-800">
-          <td class="py-2 pr-4">${r.fecha}</td>
-          <td class="py-2 px-4">${r.banco}</td>
-          <td class="py-2 px-4">${r.comercio}</td>
+          <td class="py-2 pr-4">${esc(r.fecha)}</td>
+          <td class="py-2 px-4">${esc(r.banco)}</td>
+          <td class="py-2 px-4">${esc(r.comercio)}</td>
+          <td class="py-2 px-4 text-right ${r.moneda !== "DOP" ? "text-amber-200" : ""}">${fmtMoney(r.monto, r.moneda)}</td>
           <td class="py-2 pl-4 text-right">${fmtRD(r.gasto)}</td>
         </tr>
       `).join("");
